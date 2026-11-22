@@ -2,6 +2,7 @@ import serial
 from serial.tools import list_ports
 import logging
 import math
+import re
 import time
 
 # Time for the NanoVNA to complete a fresh sweep after the range is changed
@@ -401,19 +402,28 @@ class Nanovna:
         return z.imag / w
 
 
+def list_serial_ports():
+    """
+    Lists the serial ports from the operating system, without opening them.
 
-    @staticmethod
-    def list_serial_ports():
-        """
-        Lists the serial ports from the operating system, without opening them.
+    :return: A list of serial.tools.list_ports ListPortInfo objects (with
+        device, description, hwid, vid and pid), NanoVNAs with the ASCII
+        command set first
+    """
+    ports = sorted(list_ports.comports(), key=port_sort_key)
+    return ([p for p in ports if is_ascii_nanovna(p)] +
+            [p for p in ports if not is_ascii_nanovna(p)])
 
-        :return: A list of serial.tools.list_ports ListPortInfo objects (with
-            device, description, hwid, vid and pid), NanoVNAs with the ASCII
-            command set first
-        """
-        ports = sorted(list_ports.comports(), key=lambda p: p.device)
-        return ([p for p in ports if is_ascii_nanovna(p)] +
-                [p for p in ports if not is_ascii_nanovna(p)])
+
+def port_sort_key(port):
+    """
+    :param port: A ListPortInfo from list_serial_ports()
+    :return: A key ordering the ports by number, e.g. COM3 before COM10
+    """
+    match = re.match(r"^(.*?)(\d+)$", port.device)
+    if match is None:
+        return port.device, -1
+    return match.group(1), int(match.group(2))
 
 
 def is_ascii_nanovna(port):
@@ -431,3 +441,39 @@ def is_binary_nanovna(port):
         protocol, not supported)
     """
     return (port.vid, port.pid) in BINARY_NANOVNA_USB_IDS
+
+
+def default_port(port_infos):
+    """
+    :param port_infos: The ports from list_serial_ports()
+    :return: The port to use when none is configured: the first NanoVNA, else
+        the only port, else the first port other than COM1 (on Windows
+        generally not the NanoVNA), else COM6
+    """
+    nanovna_ports = [p.device for p in port_infos if is_ascii_nanovna(p)]
+    if nanovna_ports:
+        return nanovna_ports[0]
+    other_ports = [p.device for p in port_infos if p.device != "COM1"]
+    if other_ports:
+        return other_ports[0]
+    if port_infos:
+        return port_infos[0].device
+    return "COM6"
+
+
+def relocated_port(configured_port, port_infos):
+    """
+    Finds the NanoVNA when it got another port, e.g. after it was plugged into
+    another USB socket.
+
+    :param configured_port: The port from the configuration
+    :param port_infos: The ports from list_serial_ports()
+    :return: The NanoVNA's port when the configured port is gone and exactly
+        one NanoVNA is present, otherwise None (keep the configured port)
+    """
+    if any(p.device == configured_port for p in port_infos):
+        return None
+    nanovna_ports = [p.device for p in port_infos if is_ascii_nanovna(p)]
+    if len(nanovna_ports) == 1:
+        return nanovna_ports[0]
+    return None

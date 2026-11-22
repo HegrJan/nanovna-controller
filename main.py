@@ -76,7 +76,7 @@ logging.info("Listen port is " + static_config["listenport"])
 
 calibration_config = { }
 try:
-    port_infos = nv.Nanovna.list_serial_ports()
+    port_infos = nv.list_serial_ports()
 except Exception:
     logging.warning("Unable to list the serial ports", exc_info=True)
     port_infos = []
@@ -88,33 +88,23 @@ for p in port_infos:
         kind = " - NanoVNA-V2/LiteVNA (binary protocol, not supported)"
     else:
         kind = ""
-    logging.info("Found a serial port {} ({}, {}){}".format(p.device, p.description, p.hwid, kind))
-
-visible_ports = [p.device for p in port_infos]
-nanovna_ports = [p.device for p in port_infos if nv.is_ascii_nanovna(p)]
+    logging.info("Found a serial port {} ({}, {}){}".format(
+        p.device, (p.description or "").strip(), p.hwid, kind))
 
 # Initial load of configuration properties
 user_config = load_user_config()
 
 # Default the USB port if none has been explicitly defined in the config
 if not ("port" in user_config):
-    if len(nanovna_ports):
-        user_config["port"] = nanovna_ports[0]
-    elif len(visible_ports):
-        if len(visible_ports) == 1:
-            user_config["port"] = visible_ports[0]
-        else:
-            # Try to avoid COM1 on Windows (generally not the NanoVNA)
-            for p in visible_ports:
-                if p != "COM1":
-                    user_config["port"] = p
-                    break
-    else:
-        user_config["port"] = "COM6"
-
+    user_config["port"] = nv.default_port(port_infos)
     logging.info("Defaulted serial port to " + user_config["port"])
 
     # Force a save to get the default
+    save_user_config()
+elif (new_port := nv.relocated_port(user_config["port"], port_infos)) is not None:
+    logging.info("Configured serial port {} is gone, using the NanoVNA on {}".format(
+        user_config["port"], new_port))
+    user_config["port"] = new_port
     save_user_config()
 else:
     logging.info("Using configured serial port " + user_config["port"])
