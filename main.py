@@ -49,7 +49,7 @@ else:
     base_dir = run_base_dir
 
 # Configure logging
-logging.basicConfig(filename=base_dir + "/log.txt", 
+logging.basicConfig(filename=base_dir + "/log.txt", encoding="utf-8",
     format='%(asctime)s %(message)s', level=logging.INFO)
 logging.getLogger().addHandler(logging.StreamHandler(sys.stdout))
 
@@ -75,26 +75,41 @@ logging.info("Working directory is " + static_config["workdir"])
 logging.info("Listen port is " + static_config["listenport"])
 
 calibration_config = { }
-visible_ports = nv.Nanovna.list_serial_ports()
+try:
+    port_infos = nv.Nanovna.list_serial_ports()
+except Exception:
+    logging.warning("Unable to list the serial ports", exc_info=True)
+    port_infos = []
 
-for p in visible_ports:
-    logging.info("Found a serial port " + p)
+for p in port_infos:
+    if nv.is_ascii_nanovna(p):
+        kind = " - NanoVNA"
+    elif nv.is_binary_nanovna(p):
+        kind = " - NanoVNA-V2/LiteVNA (binary protocol, not supported)"
+    else:
+        kind = ""
+    logging.info("Found a serial port {} ({}, {}){}".format(p.device, p.description, p.hwid, kind))
+
+visible_ports = [p.device for p in port_infos]
+nanovna_ports = [p.device for p in port_infos if nv.is_ascii_nanovna(p)]
 
 # Initial load of configuration properties
 user_config = load_user_config()
 
 # Default the USB port if none has been explicitly defined in the config
 if not ("port" in user_config):
-    if len(visible_ports):
+    if len(nanovna_ports):
+        user_config["port"] = nanovna_ports[0]
+    elif len(visible_ports):
         if len(visible_ports) == 1:
             user_config["port"] = visible_ports[0]
         else:
             # Try to avoid COM1 on Windows (generally not the NanoVNA)
-            for p in visible_ports: 
+            for p in visible_ports:
                 if p != "COM1":
                     user_config["port"] = p
                     break
-    else:    
+    else:
         user_config["port"] = "COM6"
 
     logging.info("Defaulted serial port to " + user_config["port"])

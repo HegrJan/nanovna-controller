@@ -1,7 +1,6 @@
 import serial
+from serial.tools import list_ports
 import logging
-import glob
-import sys
 import math
 import time
 
@@ -24,6 +23,14 @@ MIN_SCAN_POINTS = 11
 MAX_SCAN_POINTS = 10001
 # scan outmask bits: 1 = frequency, 2 = channel 0 (S11)
 SCAN_OUTMASK_FREQ_S11 = 3
+# USB VID:PID of the NanoVNAs with the ASCII command set: the ChibiOS USB CDC
+# default (STMicroelectronics virtual COM port), used by the NanoVNA, -H, -H4,
+# -D, -F (all versions), SV4401A/SV6301A, JNCRadio VNA 3G and the other
+# edy555/hugen/DiSlord derived firmwares. The tinySA uses it too.
+ASCII_NANOVNA_USB_IDS = {(0x0483, 0x5740)}
+# USB VID:PID of the NanoVNA-V2 / V2Plus / V2Plus4 / LiteVNA family, which uses
+# a binary protocol instead of the ASCII command set (not supported)
+BINARY_NANOVNA_USB_IDS = {(0x04B4, 0x0008)}
 
 
 class PointsOutOfRangeError(Exception):
@@ -397,32 +404,30 @@ class Nanovna:
 
     @staticmethod
     def list_serial_ports():
-        """ Lists serial port names
-
-            :raises EnvironmentError:
-                On unsupported or unknown platforms
-            :returns:
-                A list of the serial ports available on the system
         """
-        if sys.platform.startswith('win'):
-            ports = ['COM%s' % (i + 1) for i in range(256)]
-        elif sys.platform.startswith('linux') or sys.platform.startswith('cygwin'):
-            # this excludes your current terminal "/dev/tty"
-            ports = glob.glob('/dev/tty[A-Za-z]*')
-        elif sys.platform.startswith('darwin'):
-            ports = glob.glob('/dev/tty.*')
-        else:
-            raise EnvironmentError('Unsupported platform')
+        Lists the serial ports from the operating system, without opening them.
 
-        # This is somewhat crude, but it's the only way I know to check for the 
-        # existence of a COMx port on Windows.
-        result = []
-        for port in ports:
-            try:
-                s = serial.Serial(port)
-                s.close()
-                result.append(port)
-            except (OSError, serial.SerialException):
-                pass
+        :return: A list of serial.tools.list_ports ListPortInfo objects (with
+            device, description, hwid, vid and pid), NanoVNAs with the ASCII
+            command set first
+        """
+        ports = sorted(list_ports.comports(), key=lambda p: p.device)
+        return ([p for p in ports if is_ascii_nanovna(p)] +
+                [p for p in ports if not is_ascii_nanovna(p)])
 
-        return result
+
+def is_ascii_nanovna(port):
+    """
+    :param port: A ListPortInfo from list_serial_ports()
+    :return: Whether the USB ID is that of a NanoVNA with the ASCII command set
+    """
+    return (port.vid, port.pid) in ASCII_NANOVNA_USB_IDS
+
+
+def is_binary_nanovna(port):
+    """
+    :param port: A ListPortInfo from list_serial_ports()
+    :return: Whether the USB ID is that of a NanoVNA-V2 / LiteVNA (binary
+        protocol, not supported)
+    """
+    return (port.vid, port.pid) in BINARY_NANOVNA_USB_IDS
