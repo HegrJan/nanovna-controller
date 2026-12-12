@@ -36,6 +36,26 @@ FAIR_FIT_RMS_DEG = 5.0
 LOSS_HALF_WINDOW = 2
 
 
+# Cable types with their velocity factor and loss in dB per 100 m at 10 and
+# 100 MHz.  Loss from the datasheets of Belden (RG-58), SSB-Electronic (RG-213,
+# H155, Aircell, Ecoflex) and Times Microwave (LMR, from its loss formula);
+# typical published values for RG-174, RG-142 and RG-316.
+CABLE_TYPES = {
+    "rg58": ("RG-58", 0.66, 4.9, 17.7),
+    "rg213": ("RG-213, RG-8", 0.66, 2.0, 7.0),
+    "rg174": ("RG-174", 0.66, 10.8, 29.2),
+    "rg142": ("RG-142", 0.70, 3.6, 12.8),
+    "rg316": ("RG-316", 0.70, 9.0, 27.2),
+    "h155": ("H155", 0.80, 3.2, 9.1),
+    "aircell7": ("Aircell 7", 0.83, 2.2, 6.28),
+    "ecoflex10": ("Ecoflex 10", 0.85, 1.2, 4.0),
+    "ecoflex15": ("Ecoflex 15", 0.86, 0.86, 2.81),
+    "lmr195": ("LMR-195", 0.80, 3.7, 11.9),
+    "lmr240": ("LMR-240", 0.84, 2.5, 8.1),
+    "lmr400": ("LMR-400", 0.85, 1.3, 4.1)
+}
+
+
 def parse_velocity_factor(text):
     """ Parses the velocity factor, which must be in the range (0, 1]. """
     if text is None or text.strip() == "":
@@ -88,6 +108,13 @@ def _fmt_mhz(frequency_hz):
     return "{:.03f}".format(frequency_hz / 1000000.0)
 
 
+def fit_phase(f, rc):
+    """ The unwrapped phase of Γ (rad), and the slope and intercept of its line. """
+    phase = np.unwrap(np.angle(rc))
+    slope, intercept = np.polyfit(f, phase, 1)
+    return phase, slope, intercept
+
+
 def measure_cable(frequencies, rcs, velocity_factor):
     """
     Builds the formatted (JSON-ready) cable measurement.
@@ -103,8 +130,7 @@ def measure_cable(frequencies, rcs, velocity_factor):
     f = np.array(frequencies, dtype=float)
     rc = np.array(rcs, dtype=complex)
 
-    phase = np.unwrap(np.angle(rc))
-    slope, intercept = np.polyfit(f, phase, 1)
+    phase, slope, intercept = fit_phase(f, rc)
     rotation_deg = math.degrees(-slope * (f[-1] - f[0]))
     if rotation_deg < MIN_ROTATION_DEG:
         raise Exception("No phase rotation detected. Is a cable connected? "

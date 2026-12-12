@@ -150,8 +150,38 @@ Links
 * Prototype UI: https://brucemack.github.io/nanovna 
 * NanoVNA command reference: https://4ham.ru/wp-content/uploads/2020/05/NanoVNA_Console_Commands_Dec-9-19-1.pdf
 
+Removing the Cable from Antenna Measurements
+============================================
+When the NanoVNA is calibrated at its own port, a sweep shows the antenna as seen through the cable.
+The cable turns the impedance and its loss makes the VSWR look better than it is. The Cable Removal panel
+measures the cable once and saves it; the sweep panels can then remove it (Remove Cable list) and show the
+values at the antenna.
+
+* Far end open or shorted (accurate): disconnect the antenna, leave the end open or short it, and measure up to
+  a frequency a little above the ones you will use. The impedance, delay and loss are all measured, so neither the
+  velocity factor nor the length matters. The cable type only gives the shown length and a check of the loss.
+* Antenna attached (approximate): for a cable whose end can't be reached. Enter the cable type and its length
+  (within about 5 %), and use a calibration from about 0.05 MHz to 300 MHz. The impedance and delay are measured;
+  the loss comes from the cable type, because a sweep can't tell it apart from power taken by the antenna.
+  * Capacitance at the feed point, e.g. of a transformer, looks like a slightly longer cable. The VSWR is hardly
+    affected, but the real and imaginary part of the impedance are less certain, especially at higher frequencies.
+  * The antenna must reflect something. Don't use this method with a dummy load: its weak reflection doesn't show
+    the cable end reliably.
+
+Results include the uncertainty that follows from that of the cable, the calibration and the connectors. Calibrating
+at the far end of the cable, if possible, is still the most accurate way. Currents on the outside of the cable, which
+make it a part of the antenna, can't be removed: if the resonance moves when you move or touch the cable, the values
+depend on the cable and will change with another one. Measuring a cable again under the same name replaces it.
+
 Change Notes
 ============
+
+Version 10
+----------
+* New Cable Removal panel: measures the cable between the NanoVNA and the antenna, with its far end open or shorted, or approximately with the antenna attached, and saves it under a name.
+* The Sweep and Complex Sweep panels have a new Remove Cable list. With a saved cable selected, all results are those at the antenna end of the cable, with the uncertainty of the VSWR and impedance.
+* NanoVNAs are detected by their USB ID, so the right serial port is chosen by default, and the NanoVNA is found again when it gets another port.
+* The log file is written as UTF-8.
 
 Version 9
 ---------

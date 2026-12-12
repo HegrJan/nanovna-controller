@@ -105,6 +105,7 @@ function do_sweep(panel) {
         end_frequency_mhz: $(panel).find(".s2").val(),
         step_frequency_mhz: $(panel).find(".s3").val(),
         vswr_thresholds: $(panel).find(".s5").val(),
+        cable: $(panel).find(".remove-cable").val(),
         one_row: "true"
     }
 
@@ -128,6 +129,7 @@ function do_complex_sweep(panel) {
         end_frequency_mhz: $(panel).find(".s2").val(),
         step_frequency_mhz: $(panel).find(".s3").val(),
         vswr_thresholds: $(panel).find(".s5").val(),
+        cable: $(panel).find(".remove-cable").val(),
         one_row: "false"
     }
 
@@ -311,6 +313,106 @@ function do_cable_length(panel) {
             } else {
                 $(panel).find(".result-div").html(template_3(data))
             }
+        });
+}
+
+// Enables only the inputs that the selected method and cable type need, and
+// changes a maximum frequency that was left at the default of the other method
+function updateRemovalInputs(panel) {
+    var antenna = $(panel).find(".method").val() == "antenna"
+    var custom = $(panel).find(".cable-type").val() == "custom"
+    $(panel).find(".vf-input").prop("disabled", !custom)
+    $(panel).find(".loss-input").prop("disabled", !(custom && antenna))
+    $(panel).find(".length-input").prop("disabled", !antenna)
+    var frequencyInput = $(panel).find(".max-frequency")
+    if (antenna && frequencyInput.val() == "60") {
+        frequencyInput.val("300")
+    } else if (!antenna && frequencyInput.val() == "300") {
+        frequencyInput.val("60")
+    }
+}
+
+// Shows the saved cables, also in the Remove Cable lists of the sweep panels
+// (where the selected cable is kept if it still exists)
+function showCables(panel, data) {
+    $(panel).find(".saved-cables").html(template_6(data))
+    $(".remove-cable").each(function() {
+        var list = $(this)
+        var selected = list.val()
+        list.find("option").slice(1).remove()
+        $.each(data.cables, function(i, cable) {
+            list.append($("<option></option>").val(cable.name).text(cable.name))
+        })
+        var exists = data.cables.some(function(cable) { return cable.name == selected })
+        list.val(exists ? selected : "")
+    })
+}
+
+// Loads the cable types and the saved cables when the page is opened
+function loadCables(panel) {
+    $.get("/api/cables").done(function(data) {
+        var types = $(panel).find(".cable-type").empty()
+        $.each(data.cable_types, function(i, type) {
+            types.append($("<option></option>").val(type.key)
+                .text(type.name + ", velocity factor " + type.velocity_factor))
+        })
+        types.append($("<option></option>").val("custom").text("Custom"))
+        updateRemovalInputs(panel)
+        showCables(panel, data)
+    }).fail(function() {
+        showError(panel, "Unable to load the cable types and the saved cables. Reload the page to try again.")
+    })
+}
+
+// Measures the connected cable and saves it
+function do_measure_cable(panel) {
+
+    // Get the form inputs
+    var params = {
+        name: $(panel).find(".cable-name").val(),
+        cal_preset: $(panel).find(".s4").val(),
+        method: $(panel).find(".method").val(),
+        max_frequency_mhz: $(panel).find(".max-frequency").val(),
+        cable_type: $(panel).find(".cable-type").val(),
+        velocity_factor: $(panel).find(".vf-input").val(),
+        loss_db: $(panel).find(".loss-input").val(),
+        length_m: $(panel).find(".length-input").val()
+    }
+
+    $(panel).find(".result-div").html("<p role='status'>Measuring...</p>")
+    $.post("/api/cables/measure", params)
+        .done(function(data) {
+            if (data.error) {
+                showError(panel, data.message)
+            } else {
+                $(panel).find(".result-div").html(template_5(data))
+                showCables(panel, data)
+            }
+        })
+        .fail(function() {
+            showError(panel, "Unable to measure: no answer from the controller")
+        });
+}
+
+// Deletes a saved cable, after a confirmation
+function do_delete_cable(panel, name) {
+    if (!window.confirm("Delete the cable " + name + "?")) {
+        return
+    }
+    $.post("/api/cables/delete", { name: name })
+        .done(function(data) {
+            if (data.error) {
+                showError(panel, data.message)
+            } else {
+                showCables(panel, data)
+                $(panel).find(".result-div").empty().append(
+                    $("<p role='status'></p>").text("Deleted " + name + "."))
+                // The pressed button is gone, so don't lose the focus
+                $(panel).find(".cable-name").focus()
+            }
+        })
+        .fail(function() {
+            showError(panel, "Unable to delete the cable")
         });
 }
 

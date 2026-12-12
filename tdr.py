@@ -212,6 +212,25 @@ def _half_width_samples(window, size):
     return 2.0 * (n - 1 + fraction)
 
 
+def impulse_response(rc):
+    """
+    Transforms reflection coefficients on the harmonic grid to the time domain.
+
+    :param rc: Reflection coefficients at k · Δf, k = 1 .. N
+    :return: The response (time zero first, negative time at the end, one
+        sample is 1 / (Δf · length)), the window applied to the spectrum (from
+        0 Hz up), and the number of samples to be taken as negative time
+    """
+    n_points = len(rc)
+    size = 1 << int(math.ceil(math.log2(OVERSAMPLING * (2 * n_points + 1))))
+    negative = int(size * NEGATIVE_TIME_FRACTION)
+
+    # Spectrum from 0 Hz up, tapered towards the highest frequency
+    window = np.kaiser(2 * n_points + 1, WINDOW_BETA)[n_points:]
+    spectrum = np.concatenate(([_dc_value(rc, size, negative)], rc)) * window
+    return np.fft.irfft(spectrum, n=size), window, negative
+
+
 def _impedance(rho):
     return REFERENCE_IMPEDANCE * (1.0 + rho) / (1.0 - rho) if rho < 1.0 else math.inf
 
@@ -296,15 +315,10 @@ def analyze_tdr(frequencies, rcs, velocity_factor, step_hz, point_count):
     rc = _on_grid(frequencies, rcs, step_hz, point_count)
     n_points = len(rc)
 
-    size = 1 << int(math.ceil(math.log2(OVERSAMPLING * (2 * n_points + 1))))
-    negative = int(size * NEGATIVE_TIME_FRACTION)
-
-    # Spectrum from 0 Hz up, tapered towards the highest frequency
-    window = np.kaiser(2 * n_points + 1, WINDOW_BETA)[n_points:]
-    spectrum = np.concatenate(([_dc_value(rc, size, negative)], rc)) * window
+    raw, window, negative = impulse_response(rc)
+    size = len(raw)
     window_sum = window[0] + 2.0 * float(np.sum(window[1:]))
 
-    raw = np.fft.irfft(spectrum, n=size)
     # Put the negative time first: index i is the sample at time (i - negative)
     raw = np.concatenate((raw[size - negative:], raw[:size - negative]))
     # Scaled so that a single reflection peaks at its reflection coefficient

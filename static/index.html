@@ -37,6 +37,7 @@ Designed by N1FMV and KC1FSZ
                     {{/each}}
                 </tbody>
             </table>
+            {{> removed_cable}}
             {{> analysis}}
         </script>
         <script id="template_1" type="text/x-handlebars-template">
@@ -65,7 +66,66 @@ Designed by N1FMV and KC1FSZ
                     {{/each}}
                 </tbody>
             </table>
+            {{> removed_cable}}
             {{> analysis}}
+        </script>
+        <script id="template_removed_cable" type="text/x-handlebars-template">
+            {{#if removed_cable}}
+            <section class="analysis" aria-label="Removed cable">
+                <h2>Cable removed: {{removed_cable.name}}</h2>
+                <p>All values are for the far end of the cable{{#if removed_cable.approximate}}, approximately,
+                   since the cable was measured with the antenna attached{{/if}}.</p>
+                <p>Best match at {{removed_cable.best_frequency_mhz}} MHz: the VSWR is between
+                   {{removed_cable.best_vswr_low}} and {{removed_cable.best_vswr_high}}, allowing for
+                   the uncertainty of the cable, the calibration and the connectors.</p>
+                {{#if removed_cable.warnings.length}}
+                <h3>Warnings</h3>
+                <ul>
+                    {{#each removed_cable.warnings}}
+                    <li>{{this}}</li>
+                    {{/each}}
+                </ul>
+                {{/if}}
+            </section>
+            {{/if}}
+        </script>
+        <script id="template_5" type="text/x-handlebars-template">
+            <section class="cable-result" aria-label="Cable measurement result">
+                <h2>Cable saved: {{measured.name}}</h2>
+                <p>Select it under Remove Cable on the Sweep or Complex Sweep panel.</p>
+                <ul>
+                    <li>Method: {{measured.method}}</li>
+                    {{#if far_end}}<li>Far end: {{far_end}}</li>{{/if}}
+                    <li>Impedance: {{measured.impedance}} ± {{measured.impedance_error}} ohms</li>
+                    <li>One-way delay: {{measured.delay_ns}} ± {{measured.delay_error_ns}} ns</li>
+                    <li>Length: {{measured.length_m}} ± {{measured.length_error_m}} m
+                        at velocity factor {{measured.velocity_factor}}</li>
+                    {{#each measured.losses}}
+                    <li>Loss at {{frequency_mhz}} MHz: {{loss_db}} ± {{loss_error_db}} dB</li>
+                    {{/each}}
+                </ul>
+                {{#if warnings.length}}
+                <h3>Warnings</h3>
+                <ul>
+                    {{#each warnings}}
+                    <li>{{this}}</li>
+                    {{/each}}
+                </ul>
+                {{/if}}
+            </section>
+        </script>
+        <script id="template_6" type="text/x-handlebars-template">
+            {{#if cables.length}}
+            <ul>
+                {{#each cables}}
+                <li>{{name}}: {{impedance}} ohms, {{length_m}} m, {{method}},
+                    measured up to {{end_frequency_mhz}} MHz
+                    <button class="delete-cable" data-name="{{name}}">Delete {{name}}</button></li>
+                {{/each}}
+            </ul>
+            {{else}}
+            <p>No cables are saved yet.</p>
+            {{/if}}
         </script>
         <script id="template_analysis" type="text/x-handlebars-template">
             <section class="analysis" aria-label="Sweep analysis">
@@ -202,6 +262,8 @@ var template_1;
 var template_2;
 var template_3;
 var template_4;
+var template_5;
+var template_6;
 
 // The calibration workflow is a multi-step process.  This variable
 // keeps track of which step we are on.
@@ -216,6 +278,9 @@ $(document).ready(function() {
     template_2 = Handlebars.compile($("#template_2").html());
     template_3 = Handlebars.compile($("#template_3").html());
     template_4 = Handlebars.compile($("#template_4").html());
+    template_5 = Handlebars.compile($("#template_5").html());
+    template_6 = Handlebars.compile($("#template_6").html());
+    Handlebars.registerPartial("removed_cable", $("#template_removed_cable").html());
     Handlebars.registerPartial("analysis", $("#template_analysis").html());
 
     setupTabNavigation($(".tabs"))
@@ -252,6 +317,18 @@ $(document).ready(function() {
         updateVelocityFactorInput($("#tdr-tab"))
     });
     updateVelocityFactorInput($("#tdr-tab"))
+
+    // Actions and dependent inputs on cable removal tab
+    $("#removal-tab .go").click(function(event) {
+        do_measure_cable($("#removal-tab"))
+    });
+    $("#removal-tab .cable-type, #removal-tab .method").change(function(event) {
+        updateRemovalInputs($("#removal-tab"))
+    });
+    $("#removal-tab .saved-cables").on("click", ".delete-cable", function(event) {
+        do_delete_cable($("#removal-tab"), $(this).attr("data-name"))
+    });
+    loadCables($("#removal-tab"))
 
     // Inputs on administration tab are corrected when leaving them, but
     // saved only with the Apply button
@@ -351,6 +428,13 @@ $(document).ready(function() {
               </button>
               <button role="tab"
                       aria-selected="false"
+                      aria-controls="removal-tab"
+                      id="removal-control"
+                      tabindex="-1">
+                Cable Removal
+              </button>
+              <button role="tab"
+                      aria-selected="false"
                       aria-controls="calibration-tab"
                       id="calibration-control"
                       tabindex="-1">
@@ -402,6 +486,10 @@ $(document).ready(function() {
                      <input class="s3" type="text" id="s13" tabindex="0" name="step_frequency_mhz"/>
                      <label for="s16">VSWR Thresholds, comma-separated</label>
                      <input class="s5" type="text" id="s16" tabindex="0" name="vswr_thresholds" value="1.2, 1.5"/>
+                     <label for="s17">Remove Cable</label>
+                     <select class="remove-cable" id="s17" tabindex="0" name="cable">
+                         <option value="">None, measure at the NanoVNA</option>
+                     </select>
                      <button id="s15" class="go" tabindex="0">Sweep</button>
                  </form>
                  <br/>
@@ -432,6 +520,10 @@ $(document).ready(function() {
                      <input class="s3" type="text" id="s23"  tabindex="0" name="step_frequency_mhz"/>
                      <label for="s25">VSWR Thresholds, comma-separated</label>
                      <input class="s5" type="text" id="s25"  tabindex="0" name="vswr_thresholds" value="1.2, 1.5"/>
+                     <label for="s27">Remove Cable</label>
+                     <select class="remove-cable" id="s27" tabindex="0" name="cable">
+                         <option value="">None, measure at the NanoVNA</option>
+                     </select>
                      <button class="go" tabindex="0" >Sweep</button>
                  </form>
                  <br/>
@@ -529,6 +621,56 @@ $(document).ready(function() {
                  <div class="result-div"></div>
             </div>
 
+            <!-- ===== Cable Removal Panel =============================================== -->
+            <div tabindex="0"
+                 role="tabpanel"
+                 id="removal-tab"
+                 aria-labelledby="removal-control"
+                 hidden="">
+                 <h1>Cable Removal Panel</h1>
+                 <p>Measures the cable between the NanoVNA and the antenna once and saves it.  The
+                    sweep panels can then remove it, and show the values at the antenna instead
+                    of those at the NanoVNA.  Calibrate at the point where the cable will be
+                    connected.</p>
+                 <p>Leaving the far end open or shorting it is much more accurate: use a maximum
+                    frequency a little above the ones you want to sweep.  If the antenna can't be
+                    disconnected, the cable is estimated from its type, its length and a sweep
+                    which should reach 300 megahertz, with a calibration from about 0.05 megahertz
+                    up.</p>
+                 <form class="control-form">
+                     <label for="s71">Cable Name</label>
+                     <input class="cable-name" type="text" id="s71" tabindex="0" name="name" maxlength="60"/>
+                     <label for="s74">Calibration Preset</label>
+                     <select class="s4" id="s74" tabindex="0" name="cal_preset">
+                         <option>0</option>
+                         <option>1</option>
+                         <option>2</option>
+                         <option>3</option>
+                         <option>4</option>
+                     </select>
+                     <label for="s72">Far End of the Cable</label>
+                     <select class="method" id="s72" tabindex="0" name="method">
+                         <option value="open_short">Open or shorted, accurate</option>
+                         <option value="antenna">Antenna attached, approximate</option>
+                     </select>
+                     <label for="s73">Maximum Frequency in Megahertz</label>
+                     <input class="max-frequency" type="text" id="s73" tabindex="0" name="max_frequency_mhz" value="60"/>
+                     <label for="s75">Cable Type</label>
+                     <select class="cable-type" id="s75" tabindex="0" name="cable_type"></select>
+                     <label for="s76">Custom Velocity Factor</label>
+                     <input class="vf-input" type="text" id="s76" tabindex="0" name="velocity_factor" value="0.66"/>
+                     <label for="s77">Custom Loss in Decibels per 100 Metres at 100 Megahertz</label>
+                     <input class="loss-input" type="text" id="s77" tabindex="0" name="loss_db"/>
+                     <label for="s78">Cable Length in Metres</label>
+                     <input class="length-input" type="text" id="s78" tabindex="0" name="length_m"/>
+                     <button id="s79" class="go" tabindex="0">Measure and Save</button>
+                 </form>
+                 <br/>
+                 <div class="result-div"></div>
+                 <h2>Saved cables</h2>
+                 <div class="saved-cables"></div>
+            </div>
+
             <!-- ===== Calibration Panel ================================================ -->
             <div tabindex="0"
                  role="tabpanel"
@@ -620,7 +762,7 @@ $(document).ready(function() {
                  id="about-tab"
                  aria-labelledby="about-control"
                  hidden="">
-                 <p>This is version 9.</p>
+                 <p>This is version 10.</p>
                  <p>The NanoVNA control panel was designed by N1FMV and KC1FSZ.</p>
                  <p>Details on the NanoVNA can be found <a href="https://nanovna.com/">here</a>.</p>
                  <p>Details on the NanoVNA command language can be found <a href="https://4ham.ru/wp-content/uploads/2020/05/NanoVNA_Console_Commands_Dec-9-19-1.pdf">here</a>.</p>

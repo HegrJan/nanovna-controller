@@ -15,6 +15,7 @@ import util
 import analysis
 import cable
 import tdr
+import deembed
 import math, cmath
 import functools
 import threading
@@ -32,7 +33,7 @@ def save_user_config():
     with open(static_config["workdir"] + "/userconfig.json", "w") as f:
         json.dump(user_config, f)
 
-VERSION = "9"
+VERSION = "10"
 
 # Determine where the script is actually running from. When frozen by
 # PyInstaller, __file__ points into the temporary extraction folder, so
@@ -161,6 +162,8 @@ def config():
         save_user_config()
     # The limits let the client correct the inputs the same way as the server
     result = dict(user_config)
+    # These have their own requests
+    result.pop("cables", None)
     result["points_limits"] = {
         "min": nv.MIN_SCAN_POINTS,
         "max": nv.MAX_SCAN_POINTS,
@@ -356,6 +359,101 @@ def cable_tdr():
         return jsonify(result)
 
 
+def cables_result(**values):
+    """ The saved cables, with the given values added, as a JSON response. """
+    cables = user_config.get("cables", {})
+    result = {
+        "error": False,
+        "cables": [deembed.describe_cable(name, cables[name]) for name in sorted(cables, key=str.lower)],
+        "cable_types": [{"key": key, "name": values[0], "velocity_factor": "{:.02f}".format(values[1])}
+            for key, values in cable.CABLE_TYPES.items()]
+    }
+    result.update(values)
+    return jsonify(result)
+
+
+@app.route("/api/cables", methods=["GET"])
+def list_cables():
+    """ The cables that can be removed from a sweep, and the cable types. """
+    return cables_result()
+
+
+@app.route("/api/cables/measure", methods=["POST"])
+@uses_nanovna
+def measure_removable_cable():
+    """ Measures a cable and saves it, to be removed from later sweeps. """
+    try:
+        form = request.form
+        name = deembed.parse_name(form.get("name"))
+        if form.get("cal_preset", "").strip() == "":
+            raise Exception("Calibration preset is missing")
+        cal_preset = int(form.get("cal_preset"))
+        method = form.get("method")
+        if method not in (deembed.METHOD_ANTENNA, deembed.METHOD_OPEN_SHORT):
+            raise Exception("Unknown method")
+        velocity_factor, loss_10, loss_100 = deembed.parse_cable_type(form)
+        max_frequency = parse_mhz(form, "max_frequency_mhz", "Maximum frequency")
+
+        if method == deembed.METHOD_ANTENNA:
+            length = deembed.parse_positive(form.get("length_m"), "Cable length")
+            step_frequency, segments, points = deembed.plan_antenna_sweep(
+                length, max_frequency, velocity_factor, sweep_points())
+            ranges = tdr.segment_ranges(step_frequency, segments, points)
+        else:
+            if max_frequency <= 2 * deembed.OPEN_SHORT_START_HZ:
+                raise Exception("Maximum frequency is too low")
+            points = sweep_points()
+            ranges = [(deembed.OPEN_SHORT_START_HZ, max_frequency)]
+
+        # Get connected to the NanoVNA
+        nanovna.connect_if_necessary(user_config["port"])
+        nanovna.run_command("recall " + str(cal_preset))
+        calibrated_range = nanovna.sweep_range()
+        frequency_list, rc_list = nanovna.measure_s11_segments(ranges, points)
+
+        if method == deembed.METHOD_ANTENNA:
+            result = deembed.estimate_with_antenna(frequency_list, rc_list, step_frequency,
+                points * segments, length / (velocity_factor * cable.SPEED_OF_LIGHT),
+                deembed.loss_from_db(length, loss_10, loss_100))
+            far_end = None
+        else:
+            result, far_end = deembed.fit_open_or_short(
+                frequency_list, rc_list, velocity_factor, (loss_10, loss_100))
+
+        data = result.to_dict()
+        data["velocity_factor"] = velocity_factor
+        data["end_hz"] = ranges[-1][1]
+        # A new dict, since another request may be reading the current one
+        user_config["cables"] = {**user_config.get("cables", {}), name: data}
+        save_user_config()
+        logging.info("Saved cable {}: {}".format(name, data))
+
+        return cables_result(
+            measured=deembed.describe_cable(name, data),
+            far_end=far_end,
+            warnings=tdr.calibration_warnings(calibrated_range, ranges[0][0], ranges[-1][1])
+                + result.warnings)
+
+    except Exception as ex:
+        logging.error("Error in cable measurement", exc_info=True)
+        return jsonify({"error": True, "message": str(ex.args[0]) if ex.args else str(ex)})
+
+
+@app.route("/api/cables/delete", methods=["POST"])
+@uses_nanovna
+def delete_cable():
+    """ Deletes a saved cable. """
+    cables = dict(user_config.get("cables", {}))
+    name = request.form.get("name", "")
+    if name not in cables:
+        return jsonify({"error": True, "message": "Unknown cable: " + name})
+    del cables[name]
+    user_config["cables"] = cables
+    save_user_config()
+    logging.info("Deleted cable " + name)
+    return cables_result()
+
+
 @app.route("/api/sweep", methods=["GET", "POST"])
 @uses_nanovna
 def sweep():
@@ -386,6 +484,10 @@ def sweep():
         if step_count == 0:
             raise Exception("There are not enough steps")
         vswr_thresholds = analysis.parse_vswr_thresholds(request.args.get("vswr_thresholds", ""))
+        cable_name = request.args.get("cable", "")
+        stored_cable = user_config.get("cables", {}).get(cable_name)
+        if cable_name != "" and stored_cable is None:
+            raise Exception("Unknown cable: " + cable_name)
 
         nanovna.run_command("recall " + str(cal_preset))
         # Get the battery voltage in volts
@@ -394,6 +496,12 @@ def sweep():
 
         # Measure the frequencies and reflection coefficients of the range
         frequency_list, rc_list = nanovna.measure_s11(start_frequency, end_frequency, sweep_points())
+
+        # Continue with the values at the far end of the cable, if requested
+        removed_cable = None
+        if stored_cable is not None:
+            rc_list, rc_errors, removed_cable = deembed.remove_stored_cable(
+                cable_name, stored_cable, frequency_list, rc_list)
 
         # Analyse the full-resolution sweep (before re-sampling) for the summary
         sweep_analysis = analysis.analyze_sweep(frequency_list, [abs(rc) for rc in rc_list], vswr_thresholds)
@@ -499,6 +607,26 @@ def sweep():
                     "header": "S11 Phase",
                     "cells": ["{:.00f}".format(v) for v in result_zphase]
                 })
+
+        if removed_cable is not None:
+            result["removed_cable"] = removed_cable
+            if one_row == "false":
+                # Around the shown VSWR, which differs from that of an interpolated
+                # |Γ| when the measured points are far apart
+                ranges = [deembed.vswr_range(analysis.vswr_to_gamma(vswr),
+                    interp(frequency_list, rc_errors["gamma"], f))
+                    for f, vswr in zip(result_frequencies, result_vswr)]
+                result["rows"].insert(1, {
+                    "header": "VSWR Range",
+                    "cells": [low + " to " + high for low, high in ranges]
+                })
+                for position, header, key in ((3, "Real Z Uncertainty", "real_z"),
+                        (5, "Imag Z Uncertainty", "imag_z")):
+                    result["rows"].insert(position, {
+                        "header": header,
+                        "cells": ["± {:.02f}".format(interp(frequency_list, rc_errors[key], f))
+                            for f in result_frequencies]
+                    })
 
         # Tweak the minimum VSWR with the best match annotation
         result.get("headers")[min_index] = result.get("headers")[min_index] + " best match"
