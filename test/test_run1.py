@@ -5,6 +5,22 @@ import util
 
 class Run1(unittest.TestCase):
 
+    def test_vswr_is_never_negative(self):
+        vswr = nanovna.Nanovna.reflection_coefficient_to_vswr
+        self.assertAlmostEqual(3.0, vswr(0.5j), 6)
+        for rc in (1.0, -1.0, 1.02, 0.8 + 0.8j):
+            self.assertAlmostEqual(1999.0, vswr(rc), 3)
+
+    def test_reflection_without_reactance(self):
+        n = nanovna.Nanovna
+        # Open, short, match, and a resistor of 150 ohms
+        for rc, z in ((1.0, 1e8), (-1.0, 0.0), (0.0, 50.0), (0.5, 150.0)):
+            rc = complex(rc)
+            self.assertAlmostEqual(1.0, (n.reflection_coefficient_to_z(rc) + 1.0) / (z + 1.0), 5)
+            self.assertTrue(math.isfinite(n.reflection_coefficient_to_s11(rc)))
+            self.assertEqual("", util.fmt_si(n.reflection_coefficient_to_c(rc, 1e6), "F"))
+            self.assertEqual("", util.fmt_si(n.reflection_coefficient_to_l(rc, 1e6), "H"))
+
     def test_1(self):
 
         rc_list = [ complex(0.5, 0.5) ]

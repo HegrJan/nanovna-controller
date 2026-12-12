@@ -504,10 +504,12 @@ def sweep():
                 cable_name, stored_cable, frequency_list, rc_list)
 
         # Analyse the full-resolution sweep (before re-sampling) for the summary
-        sweep_analysis = analysis.analyze_sweep(frequency_list, [abs(rc) for rc in rc_list], vswr_thresholds)
+        gamma_list = [abs(rc) for rc in rc_list]
+        sweep_analysis = analysis.analyze_sweep(frequency_list, gamma_list, vswr_thresholds)
 
-        # Convert to VSWR
-        vswr_list = [nanovna.reflection_coefficient_to_vswr(rc) for rc in rc_list]
+        # Convert to the shown values.  The VSWR is calculated from the
+        # interpolated |Γ| below: it grows so fast near |Γ| = 1 that a single
+        # such point would spoil the interpolated VSWRs around it
         z_list = [nanovna.reflection_coefficient_to_z(rc) for rc in rc_list]
         s11_list = [nanovna.reflection_coefficient_to_s11(rc) for rc in rc_list]
         # Make up the C and L data
@@ -522,6 +524,7 @@ def sweep():
         frequency_space = np.linspace(start_frequency, end_frequency - step_frequency, step_count)
         result_frequencies = []
 
+        result_gamma = []
         result_vswr = []
         result_zr = []
         result_zi = []
@@ -534,8 +537,9 @@ def sweep():
         for frequency in frequency_space:
             result_frequencies.append(frequency)
             
-            vswr = interp(frequency_list, vswr_list, frequency)
-            result_vswr.append(vswr)
+            gamma = interp(frequency_list, gamma_list, frequency)
+            result_gamma.append(gamma)
+            result_vswr.append(nanovna.reflection_coefficient_to_vswr(gamma))
             
             z = interp(frequency_list, z_list, frequency)
             result_zr.append(z.real)
@@ -567,7 +571,7 @@ def sweep():
             "rows": [
                 {
                     "header": "VSWR",
-                    "cells": ["{:.02f}".format(v) for v in result_vswr]
+                    "cells": [analysis.fmt_vswr(v) for v in result_vswr]
                 },
             ]
         }
@@ -611,11 +615,8 @@ def sweep():
         if removed_cable is not None:
             result["removed_cable"] = removed_cable
             if one_row == "false":
-                # Around the shown VSWR, which differs from that of an interpolated
-                # |Γ| when the measured points are far apart
-                ranges = [deembed.vswr_range(analysis.vswr_to_gamma(vswr),
-                    interp(frequency_list, rc_errors["gamma"], f))
-                    for f, vswr in zip(result_frequencies, result_vswr)]
+                ranges = [deembed.vswr_range(gamma, interp(frequency_list, rc_errors["gamma"], f))
+                    for f, gamma in zip(result_frequencies, result_gamma)]
                 result["rows"].insert(1, {
                     "header": "VSWR Range",
                     "cells": [low + " to " + high for low, high in ranges]
@@ -628,8 +629,10 @@ def sweep():
                             for f in result_frequencies]
                     })
 
-        # Tweak the minimum VSWR with the best match annotation
-        result.get("headers")[min_index] = result.get("headers")[min_index] + " best match"
+        # Tweak the minimum VSWR with the best match annotation, unless nothing
+        # matches at all
+        if min_vswr <= analysis.MAX_SHOWN_VSWR:
+            result.get("headers")[min_index] = result.get("headers")[min_index] + " best match"
         #result.get("rows")[0].get("cells")[min_index] = result.get("rows")[0].get("cells")[min_index] + " best match"
 
         return jsonify(result)

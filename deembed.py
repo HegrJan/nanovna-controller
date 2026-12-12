@@ -772,8 +772,5 @@ def remove_stored_cable(name, data, frequencies, rcs):
 
 def vswr_range(gamma, error):
     """ The formatted lowest and highest VSWR for |Γ| and its uncertainty. """
-    texts = []
-    for value in (max(0.0, gamma - error), gamma + error):
-        vswr = analysis.gamma_to_vswr(value)
-        texts.append("∞" if vswr > 999.0 else _fmt(vswr))
-    return tuple(texts)
+    return tuple(analysis.fmt_vswr(analysis.gamma_to_vswr(value))
+        for value in (max(0.0, gamma - error), gamma + error))

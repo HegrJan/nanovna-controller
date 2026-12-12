@@ -182,6 +182,7 @@ Version 10
 * The Sweep and Complex Sweep panels have a new Remove Cable list. With a saved cable selected, all results are those at the antenna end of the cable, with the uncertainty of the VSWR and impedance.
 * NanoVNAs are detected by their USB ID, so the right serial port is chosen by default, and the NanoVNA is found again when it gets another port.
 * The log file is written as UTF-8.
+* A measured reflection larger than 1 (noise or an inaccurate calibration) no longer gives a negative VSWR marked as the best match; the VSWR is shown as ∞. It also affects the VSWR of the frequencies next to it much less, and a reflection of exactly 0 or 1 no longer stops the sweep.
 
 Version 9
 ---------

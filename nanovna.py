@@ -68,6 +68,13 @@ def validate_config_update(form):
     return result
 
 
+# |Γ| is limited to this when calculating the VSWR, which is then 1999
+MAX_VSWR_GAMMA = 0.999
+# The smallest difference of Γ from 0 and 1 used in the calculations, about the
+# resolution of the device.  Keeps the return loss and impedance finite.
+MIN_GAMMA_STEP = 1e-6
+
+
 class Nanovna:
     """
     Interface for communicating with a NanoVNA
@@ -360,9 +367,11 @@ class Nanovna:
     def reflection_coefficient_to_vswr(rc):
         """
         :param rc: A complex reflection coefficient
-        :return: The scalar VSWR
+        :return: The scalar VSWR.  Noise or an inaccurate calibration can give
+            |Γ| of 1 or more, which would make it infinite or negative, so |Γ|
+            is limited to slightly below 1
         """
-        gamma = abs(rc)
+        gamma = min(abs(rc), MAX_VSWR_GAMMA)
         return (1.0 + gamma) / (1.0 - gamma)
 
 
@@ -371,6 +380,8 @@ class Nanovna:
         """
         Z = Zo * ((1 + Γ) / (1 - Γ))
         """
+        if rc == 1:
+            rc = complex(1 - MIN_GAMMA_STEP)
         return 50.0 * (1.0 + rc) / (1 - rc)
 
     @staticmethod
@@ -378,16 +389,18 @@ class Nanovna:
         """
         s11 = 20 * log10(mag(Γ))
         """
-        gamma = abs(rc)
+        gamma = max(abs(rc), MIN_GAMMA_STEP)
         return 20.0 * math.log10(gamma)
 
     @staticmethod
     def reflection_coefficient_to_c(rc, f):
         """
         Z = Zo * ((1 + Γ) / (1 - Γ))
-        C = -1 / (w * Zi)
+        C = -1 / (w * Zi), infinite without any reactance
         """
-        z = 50.0 * (1.0 + rc) / (1 - rc)
+        z = Nanovna.reflection_coefficient_to_z(rc)
+        if z.imag == 0:
+            return math.inf
         w = 2 * math.pi * f
         return -1 / (w * z.imag)
 
@@ -397,7 +410,7 @@ class Nanovna:
         Z = Zo * ((1 + Γ) / (1 - Γ))
         L = Zl / w
         """
-        z = 50.0 * (1.0 + rc) / (1 - rc)
+        z = Nanovna.reflection_coefficient_to_z(rc)
         w = 2 * math.pi * f
         return z.imag / w
 

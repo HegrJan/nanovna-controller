@@ -15,6 +15,8 @@ from calcs import interp_g
 # is accepted as a local minimum/maximum.  This suppresses measurement noise.
 # Near a good match 0.01 in |Γ| is roughly 0.02 in VSWR.
 EXTREMA_MIN_GAMMA_CHANGE = 0.01
+# A VSWR above this is shown as infinite
+MAX_SHOWN_VSWR = 999.0
 
 
 def vswr_to_gamma(vswr):
@@ -121,11 +123,13 @@ def _fmt_mhz(frequency_hz):
     return "{:.03f}".format(frequency_hz / 1000000.0)
 
 
+def fmt_vswr(vswr):
+    """ Formats a VSWR; one too high to be measured is shown as infinite. """
+    return "∞" if vswr > MAX_SHOWN_VSWR else "{:.02f}".format(vswr)
+
+
 def _fmt_vswr(gamma):
-    vswr = gamma_to_vswr(gamma)
-    if math.isinf(vswr):
-        return "∞"
-    return "{:.02f}".format(vswr)
+    return fmt_vswr(gamma_to_vswr(gamma))
 
 
 def analyze_sweep(frequencies, gammas, thresholds):

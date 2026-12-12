@@ -53,7 +53,7 @@ class TestCableRoutes(unittest.TestCase):
             return 50000, 300000000
         def measure_s11(self, start_hz, end_hz, points=101):
             f = np.linspace(start_hz, end_hz, points)
-            return list(f), [complex(v) for v in self.load(f)]
+            return [float(v) for v in f], [complex(v) for v in self.load(f)]
         def measure_s11_segments(self, ranges, points=101):
             f, rc = [], []
             for start_hz, end_hz in ranges:
@@ -135,6 +135,41 @@ class TestCableRoutes(unittest.TestCase):
         self.connect(lambda f: rg58(10.0, loss_factor=2.0).embed_end(f, 1.0))
         self.assertTrue(self.measure()["error"])
         self.assertEqual(saved, self.main.user_config["cables"]["Mast"])
+
+    def test_reflection_above_one(self):
+        # 7 to 14 MHz; larger than 1 at 9 and 10 MHz, best match at 12 MHz
+        self.connect(lambda f: np.where(np.abs(f - 9.5e6) < 0.8e6, 1.02,
+            0.3 + 0.1 * np.abs(f - 12e6) / 1e6) * np.exp(1j * f / 1e6))
+        for one_row in ("true", "false"):
+            result = self.sweep(one_row=one_row)
+            self.assertFalse(result["error"], result.get("message"))
+            vswr = self.rows(result)["VSWR"]
+            self.assertEqual(["∞", "∞"], vswr[2:4])
+            self.assertGreaterEqual(min(float(v.replace("∞", "inf")) for v in vswr), 1.0)
+            self.assertEqual(["12.000 best match"], [h for h in result["headers"] if "best" in h])
+        # Nothing is the best match when nothing matches
+        self.connect(lambda f: np.full(len(f), 1.01 + 0.01j))
+        self.assertNotIn("best", " ".join(self.sweep()["headers"]))
+
+    def test_wrong_point_next_to_a_shown_frequency(self):
+        # Points at 7.00, 7.08, ... MHz; only the one at 9.96 MHz is wrong, and
+        # 10 MHz is halfway between it and the next one
+        self.connect(lambda f: np.where(np.abs(f - 9.96e6) < 1e3, 1.02, 0.5) * np.exp(1j * f / 1e6))
+        vswr = self.rows(self.sweep())["VSWR"]
+        self.assertEqual("7.33", vswr[3])
+        self.assertEqual({"3.00"}, set(vswr[:3] + vswr[4:]))
+
+    def test_exact_reflections(self):
+        # A perfect open, short and match, and a resistor; also next to other points
+        for rc in (1.0, -1.0, 0.0, 0.5):
+            for load in (lambda f: np.full(len(f), rc),
+                    lambda f: np.where(np.arange(len(f)) % 2, rc, 0.3 + 0.2j)):
+                self.connect(load)
+                result = self.sweep()
+                self.assertFalse(result["error"], (rc, result.get("message")))
+                text = json.dumps(result)
+                self.assertNotIn("nan", text)
+                self.assertNotIn("inf", text)
 
     def test_vswr_is_within_its_range(self):
         self.connect_open()

@@ -1,4 +1,4 @@
-from math import log10 , floor
+from math import log10 , floor, isfinite
 
 def round_it(x, sig):
     return round(x, sig-int(floor(log10(abs(x))))-1)
@@ -11,6 +11,9 @@ def remove_point1(x):
         return x
 
 def fmt_si(r, suffix):
+    # No reactance means no series C or L
+    if r == 0 or not isfinite(r):
+        return ""
     # Round to three significant digits first 
     rr = round_it(r, 3)
     if rr < 0:
